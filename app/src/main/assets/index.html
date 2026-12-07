@@ -12,8 +12,14 @@ header{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--line);fle
 header b{font-size:17px;margin-right:6px}
 input,select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-height:40px}
 button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--acc);outline:none}
-#url{flex:1 1 220px}#preset{flex:0 1 230px}
-main{flex:1;display:grid;grid-template-columns:340px 1fr;overflow:hidden}
+#url{flex:1 1 220px}
+main{flex:1;display:grid;grid-template-columns:190px 340px 1fr;overflow:hidden}
+.app main{grid-template-columns:200px 1fr}.app section{display:none}
+nav{border-right:1px solid var(--line);overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:2px}
+nav button{text-align:left;border:0;background:none;padding:10px 12px;border-radius:8px;white-space:nowrap;flex:none}
+nav button.act{background:var(--acc);color:#001526;font-weight:600}
+nav .sep{color:var(--mut);font-size:12px;padding:10px 12px 4px}
+.app #info{border-top:0;border-bottom:1px solid var(--line)}
 aside{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
 .filters{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
 .filters input{flex:1}.filters select{max-width:45%}
@@ -30,33 +36,32 @@ video{width:100%;flex:1;background:#000;min-height:200px}
 #info{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
 #title{font-weight:600;flex:1}#status{color:var(--mut);font-size:13px}
 .err{color:#ff6b6b!important}
+.tools{display:flex;gap:10px;align-items:center;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tools[hidden]{display:none}.tools label{display:flex;gap:6px;align-items:center}.tools input{min-height:0;width:20px;height:20px}
+#list li.dead{opacity:.4}#list li.dead .n{text-decoration:line-through}
+#list li.ok .n::before{content:"● ";color:#3ddc84}
+.app video{display:none}
 .count{color:var(--mut);font-size:12px;padding:6px 10px}
-@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}section{order:-1}video{flex:none;aspect-ratio:16/9}aside{border-right:0}}
+@media(max-width:760px){main,.app main{grid-template-columns:1fr;grid-template-rows:auto auto 1fr}nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}nav .sep{display:none}nav button{background:var(--panel)}section{order:0}aside{order:1}video{flex:none;aspect-ratio:16/9}aside{border-right:0}}
 </style>
 </head>
 <body>
 <header>
   <b>📺 IPTV</b>
-  <select id="preset" title="Hazır pleylistlər">
-    <option value="https://iptv-org.github.io/iptv/categories/documentary.m3u">🎬 Belgesel (bütün dünya)</option>
-    <option value="https://iptv-org.github.io/iptv/categories/science.m3u">🔬 Elm</option>
-    <option value="https://iptv-org.github.io/iptv/categories/education.m3u">📚 Təhsil</option>
-    <option value="https://iptv-org.github.io/iptv/categories/outdoor.m3u">🌍 Təbiət / Açıq hava</option>
-    <option value="https://iptv-org.github.io/iptv/countries/az.m3u">🇦🇿 Azərbaycan</option>
-    <option value="https://iptv-org.github.io/iptv/countries/tr.m3u">🇹🇷 Türkiyə</option>
-    <option value="https://iptv-org.github.io/iptv/languages/eng.m3u">🇬🇧 İngiliscə kanallar</option>
-    <option value="https://iptv-org.github.io/iptv/index.m3u">🌐 Hamısı (çox böyük)</option>
-    <option value="">✏️ Öz linkim…</option>
-  </select>
-  <input id="url" placeholder="M3U pleylist linki" value="https://iptv-org.github.io/iptv/categories/documentary.m3u">
+  <input id="url" placeholder="Öz M3U linkiniz (istəyə görə)" value="">
   <button id="load">Yüklə</button>
   <label><button id="fileBtn" type="button">Fayl…</button><input id="file" type="file" accept=".m3u,.m3u8,text/plain" hidden></label>
 </header>
 <main>
+  <nav id="cats" aria-label="Kateqoriyalar"></nav>
   <aside>
     <div class="filters">
       <input id="q" placeholder="Axtar…">
       <select id="grp"><option value="">Hamısı</option><option value="__fav">★ Sevimlilər</option></select>
+    </div>
+    <div class="tools" id="tools" hidden>
+      <button id="chk">✓ Kanalları yoxla</button>
+      <label><input type="checkbox" id="onlyOk"> Yalnız işləyənlər</label>
     </div>
     <div class="count" id="count"></div>
     <ul id="list"></ul>
@@ -76,6 +81,9 @@ const store = {
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch{} }
 };
 let channels = [], view = [], favs = new Set(store.get('favs', [])), hls = null, current = null, sel = 0;
+let health = store.get('health', {});   // url → 1 işləyir, 0 işləmir
+let checking = null, rq = 0;
+const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // ölkə kodu → ad (tvg-id-dən, məs. "DWDocumentary.de" → Almaniya)
@@ -93,7 +101,13 @@ function parseM3U(text){
       const name = line.slice(line.lastIndexOf(',') + 1).trim();
       const id = attr('tvg-id');
       const cc = (id.match(/\.([a-z]{2})(@|$)/i) || [])[1] || '';
-      meta = { name: name || attr('tvg-name') || 'Adsız', logo: attr('tvg-logo'), group: attr('group-title') || 'Digər', id, country: countryName(cc) };
+      meta = { name: name || attr('tvg-name') || 'Adsız', logo: attr('tvg-logo'), group: attr('group-title') || 'Digər', id, country: countryName(cc),
+               ref: attr('http-referrer'), ua: attr('http-user-agent') };
+    } else if (line.startsWith('#EXTVLCOPT:') && meta){
+      // bəzi kanallar xüsusi Referer / User-Agent istəyir
+      const [k, ...v] = line.slice(11).split('=');
+      if (k === 'http-referrer') meta.ref = v.join('=');
+      if (k === 'http-user-agent') meta.ua = v.join('=');
     } else if (line.startsWith('#EXTGRP:') && meta){
       meta.group = line.slice(8).trim();
     } else if (!line.startsWith('#')){
@@ -136,11 +150,12 @@ function render(){
   const q = $('#q').value.toLowerCase(), g = $('#grp').value;
   view = channels.filter(c =>
     (!q || c.name.toLowerCase().includes(q)) &&
-    (!g || (g === '__fav' ? favs.has(c.url) : c.group === g)));
+    (!g || (g === '__fav' ? favs.has(c.url) : c.group === g)) &&
+    (!$('#onlyOk').checked || health[c.url] !== 0));
   sel = Math.min(sel, Math.max(view.length - 1, 0));
   $('#count').textContent = view.length + ' / ' + channels.length;
   $('#list').innerHTML = view.map((c, i) => `
-    <li data-i="${i}" class="${c === current ? 'on' : ''} ${i === sel ? 'sel' : ''}">
+    <li data-i="${i}" class="${c === current ? 'on' : ''} ${i === sel ? 'sel' : ''} ${health[c.url] === 0 ? 'dead' : health[c.url] === 1 ? 'ok' : ''}">
       ${c.logo ? `<img src="${esc(c.logo)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'">` : '<img alt="">'}
       <div class="n">${esc(c.name)}<div class="g">${esc(c.group)}</div></div>
       <button class="star ${favs.has(c.url) ? 'f' : ''}" data-fav="${i}" title="Sevimli">★</button>
@@ -150,6 +165,14 @@ function render(){
 // --- player ---
 function play(c){
   current = c;
+  if (window.Android){
+    // Android tətbiqində doğma pleyer (ExoPlayer) açılır; siyahı ötürülür ki, ▶▶ ilə kanal dəyişmək olsun
+    store.set('lastCh', c.url);
+    const list = view.map(x => ({ url: x.url, name: x.name, ref: x.ref || '', ua: x.ua || '' }));
+    Android.play(JSON.stringify(list), Math.max(0, view.indexOf(c)));
+    render();
+    return;
+  }
   const v = $('#v');
   $('#title').textContent = c.name;
   setStatus('Qoşulur…');
@@ -175,11 +198,66 @@ function play(c){
 }
 
 // --- events ---
-$('#load').onclick = () => loadUrl($('#url').value.trim());
-$('#preset').onchange = e => {
-  if (!e.target.value){ $('#url').value = ''; $('#url').focus(); return; }
-  $('#url').value = e.target.value; sel = 0; $('#q').value = ''; loadUrl(e.target.value);
+$('#load').onclick = () => { const u = $('#url').value.trim(); if (!u) return; loadUrl(u); renderCats(); };
+// --- kateqoriyalar (iptv-org) ---
+const IO = 'https://iptv-org.github.io/iptv/';
+const CATS = [
+  ['Janrlar'],
+  ['documentary', '🎬 Belgesel'], ['sports', '⚽ İdman'], ['movies', '🎞️ Film'], ['series', '📺 Serial'],
+  ['animation', '🐭 Cizgi film'], ['kids', '🧸 Uşaq'], ['science', '🔬 Elm'], ['education', '📚 Təhsil'],
+  ['outdoor', '🌍 Təbiət'], ['travel', '✈️ Səyahət'], ['music', '🎵 Musiqi'], ['news', '📰 Xəbər'],
+  ['comedy', '😂 Komediya'], ['cooking', '🍳 Mətbəx'], ['auto', '🚗 Avto'], ['culture', '🎭 Mədəniyyət'],
+  ['classic', '🎩 Klassik'], ['entertainment', '🎉 Əyləncə'],
+  ['Ölkələr'],
+  ['c:az', '🇦🇿 Azərbaycan'], ['c:tr', '🇹🇷 Türkiyə'], ['c:ru', '🇷🇺 Rusiya'], ['l:eng', '🇬🇧 İngiliscə']
+].map(([k, t]) => t ? { url: k.startsWith('c:') ? IO + 'countries/' + k.slice(2) + '.m3u'
+                              : k.startsWith('l:') ? IO + 'languages/' + k.slice(2) + '.m3u'
+                              : IO + 'categories/' + k + '.m3u', t } : { sep: k });
+function renderCats(){
+  const cur = $('#url').value || store.get('lastUrl', '');
+  $('#cats').innerHTML = CATS.map(c => c.sep ? `<div class="sep">${esc(c.sep)}</div>`
+    : `<button data-u="${esc(c.url)}" class="${c.url === cur ? 'act' : ''}">${esc(c.t)}</button>`).join('');
+}
+$('#cats').onclick = e => {
+  const b = e.target.closest('[data-u]'); if (!b) return;
+  $('#url').value = ''; store.set('lastUrl', b.dataset.u); sel = 0; $('#q').value = '';
+  $('#cats').querySelectorAll('.act').forEach(x => x.classList.remove('act')); b.classList.add('act');
+  loadUrl(b.dataset.u);
 };
+
+// --- kanal yoxlama (yalnız Android tətbiqində: brauzer CORS səbəbindən yoxlaya bilmir) ---
+if (window.Android){
+  document.body.classList.add('app');
+  $('aside').prepend($('#info'));
+  $('#tools').hidden = false;
+  $('#onlyOk').checked = store.get('onlyOk', false);
+}
+$('#onlyOk').onchange = e => { store.set('onlyOk', e.target.checked); sel = 0; render(); };
+$('#chk').onclick = () => {
+  if (checking) return;
+  const list = view.map(x => ({ url: x.url, ref: x.ref || '', ua: x.ua || '' }));
+  if (!list.length) return;
+  checking = { done: 0, ok: 0, total: list.length };
+  $('#chk').disabled = true;
+  setStatus('Yoxlanır… 0/' + list.length);
+  Android.check(JSON.stringify(list));
+};
+window.onCheck = (url, ok) => {
+  if (!checking) return;
+  health[url] = ok ? 1 : 0;
+  checking.done++; if (ok) checking.ok++;
+  setStatus(`Yoxlanır… ${checking.done}/${checking.total}`);
+  if (checking.done >= checking.total){
+    store.set('health', health);
+    setStatus(`${checking.ok} kanal işləyir, ${checking.total - checking.ok} işləmir`);
+    checking = null; $('#chk').disabled = false;
+    $('#onlyOk').checked = true; store.set('onlyOk', true);
+  }
+  renderSoon();
+};
+// pleyerdə açılmayan kanallar geri qayıdanda işarələnir
+window.markDead = url => { health[url] = 0; store.set('health', health); renderSoon(); };
+
 $('#url').onkeydown = e => { if (e.key === 'Enter') $('#load').click(); };
 $('#fileBtn').onclick = () => $('#file').click();
 $('#file').onchange = async e => { const f = e.target.files[0]; if (f) loadText(await f.text()); };
@@ -210,15 +288,14 @@ document.addEventListener('keydown', e => {
 
 // başlanğıc: son pleylist və son kanal
 const last = store.get('lastUrl', null);
-if (last){
-  $('#url').value = last;
-  const opt = [...$('#preset').options].find(o => o.value === last);
-  $('#preset').value = opt ? last : '';
-}
-loadUrl($('#url').value).then(() => {
+const start = last || CATS[1].url;
+if (last && !CATS.some(c => c.url === last)) $('#url').value = last;
+renderCats();
+loadUrl(start).then(() => {
   const lc = store.get('lastCh', null);
   const c = channels.find(x => x.url === lc);
-  if (c) play(c);
+  if (c && !window.Android) play(c);
+  else if (c){ current = c; render(); }
 });
 }
 </script>
