@@ -1,7 +1,6 @@
 package az.iptv.player;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -13,7 +12,6 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -85,7 +83,7 @@ public class PlayerActivity extends Activity {
         lp.setMargins(32, 32, 32, 32);
         root.addView(label, lp);
 
-        // Yuxarı sağ: Cast düyməsi + "digər tətbiq" düyməsi
+        // Yuxarı sağ: Cast düyməsi
         topRight = new LinearLayout(this);
         topRight.setOrientation(LinearLayout.HORIZONTAL);
         topRight.setGravity(Gravity.CENTER_VERTICAL);
@@ -106,13 +104,6 @@ public class PlayerActivity extends Activity {
             // Google Play xidmətləri olmayan cihaz: Cast düyməsi olmur
         }
 
-        Button other = new Button(this);
-        other.setText("Digər tətbiq");
-        other.setAllCaps(false);
-        other.setTextColor(Color.WHITE);
-        other.setBackgroundColor(0x66000000);
-        other.setOnClickListener(v -> openInOtherApp());
-        topRight.addView(other);
 
         view.setControllerVisibilityListener(
                 (PlayerView.ControllerVisibilityListener) vis -> topRight.setVisibility(vis));
@@ -191,7 +182,7 @@ public class PlayerActivity extends Activity {
             castPlayer.addListener(new Player.Listener() {
                 @Override
                 public void onPlayerError(PlaybackException e) {
-                    showLabel("TV bu kanalı aça bilmədi — başqa kanal seçin və ya \"Digər tətbiq\"");
+                    showLabel("TV bu kanalı aça bilmədi — başqa kanal seçin");
                 }
             });
         } catch (Throwable t) {
@@ -236,21 +227,6 @@ public class PlayerActivity extends Activity {
             player.prepare();
             player.play();
             showLabel("📱 Telefonda: " + names.get(index));
-        }
-    }
-
-    /** Chromecast-i olmayan Smart TV-lər üçün: yayını başqa tətbiqə ver (Web Video Cast, VLC). */
-    private void openInOtherApp() {
-        MediaItem cur = current != null ? current.getCurrentMediaItem() : null;
-        if (cur == null) return;
-        Intent v = new Intent(Intent.ACTION_VIEW);
-        v.setDataAndType(Uri.parse(cur.mediaId), "video/*");
-        v.putExtra("title", names.get(current.getCurrentMediaItemIndex()));
-        try {
-            current.pause();
-            startActivity(Intent.createChooser(v, "Hansı tətbiqlə açılsın?"));
-        } catch (ActivityNotFoundException e) {
-            showLabel("Uyğun tətbiq yoxdur — Play Store-dan \"Web Video Cast\" quraşdırın");
         }
     }
 
