@@ -30,7 +30,7 @@
         </activity>
         <activity
             android:name=".PlayerActivity"
-            android:exported="false"
+            android:exported="${playerExported}"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/PlayerTheme"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />

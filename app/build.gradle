@@ -12,9 +12,14 @@ android {
         targetSdk 35
         versionCode 8
         versionName '1.7'
+        manifestPlaceholders = [playerExported: 'false']
     }
 
     buildTypes {
+        debug {
+            // yalnız test üçün: pleyeri birbaşa adb ilə açmaq olsun
+            manifestPlaceholders = [playerExported: 'true']
+        }
         release {
             minifyEnabled false
             // Şəxsi istifadə üçün debug açarı ilə imzalanır — telefona birbaşa quraşdırmaq olur
