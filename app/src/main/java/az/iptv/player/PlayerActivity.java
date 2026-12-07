@@ -8,15 +8,21 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.media3.cast.CastPlayer;
+import androidx.media3.cast.SessionAvailabilityListener;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -25,6 +31,10 @@ import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
+import androidx.mediarouter.app.MediaRouteButton;
+
+import com.google.android.gms.cast.framework.CastButtonFactory;
+import com.google.android.gms.cast.framework.CastContext;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -35,20 +45,23 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
-/** Doğma (native) pleyer: ExoPlayer. Brauzerdən fərqli olaraq CORS yoxdur,
- *  Referer / User-Agent başlıqlarını göndərə bilir və daha çox formatı açır. */
+/** Doğma (native) pleyer: telefonda ExoPlayer, televizorda Google Cast (Chromecast). */
 public class PlayerActivity extends Activity {
     static final String DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
 
-    private ExoPlayer player;
+    private ExoPlayer player;          // telefonda oynadan
+    private CastPlayer castPlayer;     // televizorda oynadan (Cast qoşulanda)
+    private Player current;            // hazırda aktiv olan
+    private PlayerView view;
     private TextView label;
-    private Button castBtn;
+    private LinearLayout topRight;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayList<String> dead = new ArrayList<>();
     private final HashSet<Integer> triedHls = new HashSet<>();
     private final Map<String, Map<String, String>> hostHeaders = new HashMap<>();
     private final List<String> names = new ArrayList<>();
+    private final List<MediaItem> items = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -58,8 +71,9 @@ public class PlayerActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        PlayerView view = new PlayerView(this);
+        view = new PlayerView(this);
         root.addView(view);
+
         label = new TextView(this);
         label.setTextColor(Color.WHITE);
         label.setTextSize(18);
@@ -71,37 +85,55 @@ public class PlayerActivity extends Activity {
         lp.setMargins(32, 32, 32, 32);
         root.addView(label, lp);
 
-        // TV-yə göndər: yayını Chromecast / Smart TV-yə ötürən tətbiqə (Web Video Cast, VLC və s.) verir
-        castBtn = new Button(this);
-        castBtn.setText("📡 TV-yə göndər");
-        castBtn.setAllCaps(false);
-        castBtn.setTextColor(Color.WHITE);
-        castBtn.setBackgroundColor(0xCC3EA6FF);
-        castBtn.setPadding(32, 16, 32, 16);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
+        // Yuxarı sağ: Cast düyməsi + "digər tətbiq" düyməsi
+        topRight = new LinearLayout(this);
+        topRight.setOrientation(LinearLayout.HORIZONTAL);
+        topRight.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END);
-        cp.setMargins(32, 32, 32, 32);
-        root.addView(castBtn, cp);
-        castBtn.setOnClickListener(v -> sendToTv());
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> castBtn.setVisibility(vis));
+        tp.setMargins(24, 24, 24, 24);
+        root.addView(topRight, tp);
+
+        try {
+            ContextThemeWrapper dark = new ContextThemeWrapper(this,
+                    androidx.appcompat.R.style.Theme_AppCompat_NoActionBar);
+            MediaRouteButton castBtn = new MediaRouteButton(dark);
+            CastButtonFactory.setUpMediaRouteButton(getApplicationContext(), castBtn);
+            int size = (int) (56 * getResources().getDisplayMetrics().density);
+            topRight.addView(castBtn, new LinearLayout.LayoutParams(size, size));
+        } catch (Throwable t) {
+            // Google Play xidmətləri olmayan cihaz: Cast düyməsi olmur
+        }
+
+        Button other = new Button(this);
+        other.setText("Digər tətbiq");
+        other.setAllCaps(false);
+        other.setTextColor(Color.WHITE);
+        other.setBackgroundColor(0x66000000);
+        other.setOnClickListener(v -> openInOtherApp());
+        topRight.addView(other);
+
+        view.setControllerVisibilityListener(
+                (PlayerView.ControllerVisibilityListener) vis -> topRight.setVisibility(vis));
         setContentView(root);
         hideBars();
 
-        List<MediaItem> items = new ArrayList<>();
         int index = getIntent().getIntExtra("index", 0);
         try {
             JSONArray list = new JSONArray(getIntent().getStringExtra("list"));
             for (int i = 0; i < list.length(); i++) {
                 JSONObject c = list.getJSONObject(i);
                 String url = c.optString("url");
-                names.add(c.optString("name", "Kanal"));
+                String name = c.optString("name", "Kanal");
+                names.add(name);
                 Map<String, String> h = new HashMap<>();
                 h.put("User-Agent", c.optString("ua").isEmpty() ? DEFAULT_UA : c.optString("ua"));
                 if (!c.optString("ref").isEmpty()) h.put("Referer", c.optString("ref"));
                 String host = Uri.parse(url).getHost();
                 if (host != null) hostHeaders.put(host, h);
-                MediaItem.Builder b = new MediaItem.Builder().setUri(url).setMediaId(url);
+                MediaItem.Builder b = new MediaItem.Builder().setUri(url).setMediaId(url)
+                        .setMediaMetadata(new MediaMetadata.Builder().setTitle(name).build());
                 if (url.toLowerCase().contains(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
                 items.add(b.build());
             }
@@ -124,9 +156,6 @@ public class PlayerActivity extends Activity {
         player = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(ds))
                 .build();
-        view.setPlayer(player);
-        view.setKeepScreenOn(true);
-
         player.addListener(new Player.Listener() {
             @Override
             public void onMediaItemTransition(MediaItem item, int reason) {
@@ -150,23 +179,78 @@ public class PlayerActivity extends Activity {
                 showLabel("✕ " + names.get(i) + " açılmadı — növbəti kanala keçin (▶▶)");
             }
         });
-
         player.setMediaItems(items, index, 0);
-        player.prepare();
-        player.play();
+
+        // Google Cast: televizor seçiləndə yayın ora keçir, ayrılanda telefona qayıdır
+        try {
+            castPlayer = new CastPlayer(CastContext.getSharedInstance(this));
+            castPlayer.setSessionAvailabilityListener(new SessionAvailabilityListener() {
+                @Override public void onCastSessionAvailable() { switchTo(castPlayer); }
+                @Override public void onCastSessionUnavailable() { switchTo(player); }
+            });
+            castPlayer.addListener(new Player.Listener() {
+                @Override
+                public void onPlayerError(PlaybackException e) {
+                    showLabel("TV bu kanalı aça bilmədi — başqa kanal seçin və ya \"Digər tətbiq\"");
+                }
+            });
+        } catch (Throwable t) {
+            castPlayer = null;
+        }
+
+        if (castPlayer != null && castPlayer.isCastSessionAvailable()) {
+            current = player;
+            switchTo(castPlayer);
+        } else {
+            current = player;
+            view.setPlayer(player);
+            player.prepare();
+            player.play();
+        }
     }
 
-    private void sendToTv() {
-        MediaItem cur = player.getCurrentMediaItem();
+    /** Oynatmanı telefon ↔ televizor arasında keçirir, eyni kanaldan davam edir. */
+    private void switchTo(Player target) {
+        if (target == null || target == current && view.getPlayer() == target) return;
+        int index = current != null ? current.getCurrentMediaItemIndex() : 0;
+        if (current != null && current != target) current.stop();
+        current = target;
+        view.setPlayer(target);
+        if (target == castPlayer) {
+            // Televizora mime tipi lazımdır; naməlumsa HLS hesab edirik
+            List<MediaItem> castItems = new ArrayList<>();
+            for (MediaItem m : items) {
+                String mt = m.localConfiguration != null ? m.localConfiguration.mimeType : null;
+                if (mt == null) {
+                    String u = m.mediaId.toLowerCase();
+                    mt = u.contains(".mp4") ? MimeTypes.VIDEO_MP4 : MimeTypes.APPLICATION_M3U8;
+                }
+                castItems.add(m.buildUpon().setMimeType(mt).build());
+            }
+            castPlayer.setMediaItems(castItems, index, C.TIME_UNSET);
+            castPlayer.prepare();
+            castPlayer.play();
+            showLabel("📺 TV-də oynayır: " + names.get(index));
+        } else {
+            player.seekTo(index, C.TIME_UNSET);
+            player.prepare();
+            player.play();
+            showLabel("📱 Telefonda: " + names.get(index));
+        }
+    }
+
+    /** Chromecast-i olmayan Smart TV-lər üçün: yayını başqa tətbiqə ver (Web Video Cast, VLC). */
+    private void openInOtherApp() {
+        MediaItem cur = current != null ? current.getCurrentMediaItem() : null;
         if (cur == null) return;
         Intent v = new Intent(Intent.ACTION_VIEW);
         v.setDataAndType(Uri.parse(cur.mediaId), "video/*");
-        v.putExtra("title", names.get(player.getCurrentMediaItemIndex()));
+        v.putExtra("title", names.get(current.getCurrentMediaItemIndex()));
         try {
-            player.pause();
-            startActivity(Intent.createChooser(v, "TV-yə göndər"));
+            current.pause();
+            startActivity(Intent.createChooser(v, "Hansı tətbiqlə açılsın?"));
         } catch (ActivityNotFoundException e) {
-            showLabel("Göndərmək üçün tətbiq yoxdur — Play Store-dan \"Web Video Cast\" quraşdırın");
+            showLabel("Uyğun tətbiq yoxdur — Play Store-dan \"Web Video Cast\" quraşdırın");
         }
     }
 
@@ -186,14 +270,14 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (player != null && e.getAction() == KeyEvent.ACTION_DOWN) {
+        if (current != null && e.getAction() == KeyEvent.ACTION_DOWN) {
             switch (e.getKeyCode()) {
                 case KeyEvent.KEYCODE_CHANNEL_UP:
                 case KeyEvent.KEYCODE_PAGE_UP:
-                    player.seekToPreviousMediaItem(); return true;
+                    current.seekToPreviousMediaItem(); return true;
                 case KeyEvent.KEYCODE_CHANNEL_DOWN:
                 case KeyEvent.KEYCODE_PAGE_DOWN:
-                    player.seekToNextMediaItem(); return true;
+                    current.seekToNextMediaItem(); return true;
             }
         }
         return super.dispatchKeyEvent(e);
@@ -210,6 +294,10 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        if (castPlayer != null) {
+            castPlayer.setSessionAvailabilityListener(null);
+            castPlayer.release();   // TV-dəki yayın davam edir
+        }
         if (player != null) player.release();
         super.onDestroy();
     }
