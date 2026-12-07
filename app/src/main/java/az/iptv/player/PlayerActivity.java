@@ -1,13 +1,11 @@
 package az.iptv.player;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -16,6 +14,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.cast.CastPlayer;
 import androidx.media3.cast.SessionAvailabilityListener;
 import androidx.media3.common.C;
@@ -44,7 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Doğma (native) pleyer: telefonda ExoPlayer, televizorda Google Cast (Chromecast). */
-public class PlayerActivity extends Activity {
+public class PlayerActivity extends AppCompatActivity {
     static final String DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
 
@@ -94,9 +93,8 @@ public class PlayerActivity extends Activity {
         root.addView(topRight, tp);
 
         try {
-            ContextThemeWrapper dark = new ContextThemeWrapper(this,
-                    androidx.appcompat.R.style.Theme_AppCompat_NoActionBar);
-            MediaRouteButton castBtn = new MediaRouteButton(dark);
+            // Cast pəncərəsi FragmentActivity (AppCompatActivity) tələb edir — buna görə əvvəl çökürdü
+            MediaRouteButton castBtn = new MediaRouteButton(this);
             CastButtonFactory.setUpMediaRouteButton(getApplicationContext(), castBtn);
             int size = (int) (56 * getResources().getDisplayMetrics().density);
             topRight.addView(castBtn, new LinearLayout.LayoutParams(size, size));
