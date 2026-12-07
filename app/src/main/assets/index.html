@@ -132,6 +132,8 @@ function loadText(text, src){
     groups.map(g => `<option>${esc(g)}</option>`).join('');
   setStatus(channels.length + ' kanal yükləndi');
   render();
+  curSrc = src || 'file';
+  startCheck(curSrc, false);
 }
 
 async function loadUrl(u){
@@ -151,9 +153,13 @@ function render(){
   view = channels.filter(c =>
     (!q || c.name.toLowerCase().includes(q)) &&
     (!g || (g === '__fav' ? favs.has(c.url) : c.group === g)) &&
-    (!$('#onlyOk').checked || health[c.url] !== 0));
+    (!$('#onlyOk').checked || (window.Android ? health[c.url] === 1 : health[c.url] !== 0)));
   sel = Math.min(sel, Math.max(view.length - 1, 0));
   $('#count').textContent = view.length + ' / ' + channels.length;
+  if (!view.length){
+    $('#list').innerHTML = `<li style="cursor:default;color:var(--mut)">${checking ? 'Yoxlanır… işləyən kanallar tapıldıqca burada görünəcək' : channels.length ? 'Bu filtrə uyğun kanal yoxdur' : 'Kateqoriya seçin'}</li>`;
+    return;
+  }
   $('#list').innerHTML = view.map((c, i) => `
     <li data-i="${i}" class="${c === current ? 'on' : ''} ${i === sel ? 'sel' : ''} ${health[c.url] === 0 ? 'dead' : health[c.url] === 1 ? 'ok' : ''}">
       ${c.logo ? `<img src="${esc(c.logo)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'">` : '<img alt="">'}
@@ -226,36 +232,51 @@ $('#cats').onclick = e => {
 };
 
 // --- kanal yoxlama (yalnız Android tətbiqində: brauzer CORS səbəbindən yoxlaya bilmir) ---
+// Tətbiqdə hər pleylist yüklənəndə kanallar avtomatik yoxlanır və yalnız işləyənlər göstərilir.
+// Nəticə 12 saat yadda qalır, sonra yenidən yoxlanır.
+const RECHECK_MS = 12 * 3600 * 1000;
+let curSrc = null;
 if (window.Android){
   document.body.classList.add('app');
   $('aside').prepend($('#info'));
   $('#tools').hidden = false;
-  $('#onlyOk').checked = store.get('onlyOk', false);
+  $('#chk').textContent = '🔄 Yenidən yoxla';
+  $('#onlyOk').checked = store.get('onlyOk', true);
 }
 $('#onlyOk').onchange = e => { store.set('onlyOk', e.target.checked); sel = 0; render(); };
-$('#chk').onclick = () => {
-  if (checking) return;
-  const list = view.map(x => ({ url: x.url, ref: x.ref || '', ua: x.ua || '' }));
-  if (!list.length) return;
-  checking = { done: 0, ok: 0, total: list.length };
+function startCheck(src, force){
+  if (!window.Android || !channels.length) return;
+  if (checking){ checking.next = { src, force }; return; }   // bitəndən sonra
+  const last = store.get('checked:' + src, 0);
+  if (!force && Date.now() - last < RECHECK_MS){
+    const ok = channels.filter(c => health[c.url] === 1).length;
+    setStatus(`${ok} işləyən kanal (${channels.length - ok} işləmir)`);
+    return;
+  }
+  const list = channels.map(x => ({ url: x.url, ref: x.ref || '', ua: x.ua || '' }));
+  if (force) list.forEach(x => delete health[x.url]);
+  checking = { src, done: 0, ok: 0, total: list.length, urls: new Set(list.map(x => x.url)) };
   $('#chk').disabled = true;
-  setStatus('Yoxlanır… 0/' + list.length);
+  setStatus('Kanallar yoxlanır… 0/' + list.length);
+  render();
   Android.check(JSON.stringify(list));
-};
+}
+$('#chk').onclick = () => startCheck(curSrc, true);
 window.onCheck = (url, ok) => {
-  if (!checking) return;
+  if (!checking || !checking.urls.has(url)) return;
   health[url] = ok ? 1 : 0;
   checking.done++; if (ok) checking.ok++;
-  setStatus(`Yoxlanır… ${checking.done}/${checking.total}`);
+  const mine = channels.some(c => c.url === url);
+  if (mine) setStatus(`Kanallar yoxlanır… ${checking.done}/${checking.total} — ${checking.ok} işləyir`);
   if (checking.done >= checking.total){
     store.set('health', health);
-    setStatus(`${checking.ok} kanal işləyir, ${checking.total - checking.ok} işləmir`);
-    checking = null; $('#chk').disabled = false;
-    $('#onlyOk').checked = true; store.set('onlyOk', true);
-  }
-  renderSoon();
+    store.set('checked:' + checking.src, Date.now());
+    const c = checking; checking = null; $('#chk').disabled = false;
+    if (c.src === curSrc) setStatus(`${c.ok} işləyən kanal (${c.total - c.ok} işləmir və gizlədildi)`);
+    if (c.next) startCheck(c.next.src, c.next.force);
+  } else if (checking.done % 25 === 0) store.set('health', health);
+  if (mine) renderSoon();
 };
-// pleyerdə açılmayan kanallar geri qayıdanda işarələnir
 window.markDead = url => { health[url] = 0; store.set('health', health); renderSoon(); };
 
 $('#url').onkeydown = e => { if (e.key === 'Enter') $('#load').click(); };

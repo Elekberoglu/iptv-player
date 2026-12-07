@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
 
     /** Hər kanala qısa sorğu göndərir; cavab verməyənləri "işləmir" sayır. 12 kanal paralel. */
     private void runCheck(String listJson) {
-        ExecutorService pool = Executors.newFixedThreadPool(12);
+        ExecutorService pool = Executors.newFixedThreadPool(16);
         try {
             JSONArray list = new JSONArray(listJson);
             for (int i = 0; i < list.length(); i++) {
@@ -134,30 +134,55 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean probe(String url, String ref, String ua, int hops) throws Exception {
-        if (hops > 4) return false;
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(7000);
-        c.setReadTimeout(7000);
-        c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("User-Agent", ua.isEmpty() ? PlayerActivity.DEFAULT_UA : ua);
-        if (!ref.isEmpty()) c.setRequestProperty("Referer", ref);
+    /** Sorğunun nəticəsi: son ünvan (yönləndirmədən sonra), oxunan baytlar. */
+    private static class Resp { String url; byte[] data; int n; }
+
+    private Resp fetch(String url, String ref, String ua, int limit) {
         try {
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) {
-                return probe(new URL(new URL(url), c.getHeaderField("Location")).toString(), ref, ua, hops + 1);
+            for (int hop = 0; hop < 5; hop++) {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestProperty("User-Agent", ua.isEmpty() ? PlayerActivity.DEFAULT_UA : ua);
+                if (!ref.isEmpty()) c.setRequestProperty("Referer", ref);
+                try {
+                    int code = c.getResponseCode();
+                    String loc = c.getHeaderField("Location");
+                    if (code >= 300 && code < 400 && loc != null) { url = new URL(new URL(url), loc).toString(); continue; }
+                    if (code >= 400) return null;
+                    InputStream in = c.getInputStream();
+                    byte[] buf = new byte[limit];
+                    int n = 0, r;
+                    while (n < limit && (r = in.read(buf, n, limit - n)) > 0) n += r;
+                    if (n == 0) return null;
+                    Resp out = new Resp(); out.url = url; out.data = buf; out.n = n;
+                    return out;
+                } finally { c.disconnect(); }
             }
-            if (code >= 400) return false;
-            byte[] buf = new byte[512];
-            InputStream in = c.getInputStream();
-            int n = in.read(buf);
-            if (n <= 0) return false;
-            String head = new String(buf, 0, n, "UTF-8").trim();
-            boolean looksHls = url.toLowerCase().contains(".m3u8") || head.startsWith("#EXTM3U");
-            return !looksHls || head.startsWith("#EXTM3U");
-        } finally {
-            c.disconnect();
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Kanalı "konkret" yoxlayır: pleylist → keyfiyyət pleylisti → ilk video parçası.
+     *  Yalnız video parçası həqiqətən yüklənəndə kanal "işləyir" sayılır. */
+    private boolean probe(String url, String ref, String ua, int depth) throws Exception {
+        if (depth > 3) return false;
+        boolean hlsUrl = url.toLowerCase().contains(".m3u8");
+        Resp r = fetch(url, ref, ua, hlsUrl ? 65536 : 4096);
+        if (r == null) return false;
+        String text = new String(r.data, 0, Math.min(r.n, 65536), "UTF-8").trim();
+        if (!text.startsWith("#EXTM3U")) return !hlsUrl;   // adi video axını: bayt gəlirsə işləyir
+        String next = null;
+        for (String line : text.split("\\r?\\n")) {
+            line = line.trim();
+            if (!line.isEmpty() && !line.startsWith("#")) { next = line; break; }
         }
+        if (next == null) return false;
+        String abs = new URL(new URL(r.url), next).toString();
+        if (text.contains("#EXT-X-STREAM-INF")) return probe(abs, ref, ua, depth + 1);  // keyfiyyət seçimi
+        if (next.toLowerCase().contains(".m3u8")) return probe(abs, ref, ua, depth + 1);
+        return fetch(abs, ref, ua, 2048) != null;   // ilk video parçası
     }
 
     @SuppressWarnings("deprecation")
