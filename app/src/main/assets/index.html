@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPTV Pleyer</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--ink:#e8eaf0;--mut:#8a91a3;--acc:#3ea6ff;--fav:#ffc83d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
+header b{font-size:17px;margin-right:6px}
+input,select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-height:40px}
+button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--acc);outline:none}
+#url{flex:1 1 220px}#preset{flex:0 1 230px}
+main{flex:1;display:grid;grid-template-columns:340px 1fr;overflow:hidden}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.filters{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
+.filters input{flex:1}.filters select{max-width:45%}
+#list{flex:1;overflow-y:auto;margin:0;padding:0;list-style:none}
+#list li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+#list li:hover,#list li.sel{background:#1f2430}
+#list li.on{box-shadow:inset 3px 0 var(--acc)}
+#list img{width:40px;height:28px;object-fit:contain;flex:none;background:#0003;border-radius:4px}
+#list .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list .g{color:var(--mut);font-size:12px}
+.star{background:none;border:0;min-height:0;padding:4px;color:var(--mut);font-size:18px}.star.f{color:var(--fav)}
+section{display:flex;flex-direction:column;overflow:hidden}
+video{width:100%;flex:1;background:#000;min-height:200px}
+#info{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+#title{font-weight:600;flex:1}#status{color:var(--mut);font-size:13px}
+.err{color:#ff6b6b!important}
+.count{color:var(--mut);font-size:12px;padding:6px 10px}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}section{order:-1}video{flex:none;aspect-ratio:16/9}aside{border-right:0}}
+</style>
+</head>
+<body>
+<header>
+  <b>📺 IPTV</b>
+  <select id="preset" title="Hazır pleylistlər">
+    <option value="https://iptv-org.github.io/iptv/categories/documentary.m3u">🎬 Belgesel (bütün dünya)</option>
+    <option value="https://iptv-org.github.io/iptv/categories/science.m3u">🔬 Elm</option>
+    <option value="https://iptv-org.github.io/iptv/categories/education.m3u">📚 Təhsil</option>
+    <option value="https://iptv-org.github.io/iptv/categories/outdoor.m3u">🌍 Təbiət / Açıq hava</option>
+    <option value="https://iptv-org.github.io/iptv/countries/az.m3u">🇦🇿 Azərbaycan</option>
+    <option value="https://iptv-org.github.io/iptv/countries/tr.m3u">🇹🇷 Türkiyə</option>
+    <option value="https://iptv-org.github.io/iptv/languages/eng.m3u">🇬🇧 İngiliscə kanallar</option>
+    <option value="https://iptv-org.github.io/iptv/index.m3u">🌐 Hamısı (çox böyük)</option>
+    <option value="">✏️ Öz linkim…</option>
+  </select>
+  <input id="url" placeholder="M3U pleylist linki" value="https://iptv-org.github.io/iptv/categories/documentary.m3u">
+  <button id="load">Yüklə</button>
+  <label><button id="fileBtn" type="button">Fayl…</button><input id="file" type="file" accept=".m3u,.m3u8,text/plain" hidden></label>
+</header>
+<main>
+  <aside>
+    <div class="filters">
+      <input id="q" placeholder="Axtar…">
+      <select id="grp"><option value="">Hamısı</option><option value="__fav">★ Sevimlilər</option></select>
+    </div>
+    <div class="count" id="count"></div>
+    <ul id="list"></ul>
+  </aside>
+  <section>
+    <video id="v" controls playsinline autoplay></video>
+    <div id="info"><span id="title">Kanal seçin</span><span id="status"></span></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const store = {
+  get(k, d){ try{ return JSON.parse(localStorage.getItem(k)) ?? d }catch{ return d } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch{} }
+};
+let channels = [], view = [], favs = new Set(store.get('favs', [])), hls = null, current = null, sel = 0;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ölkə kodu → ad (tvg-id-dən, məs. "DWDocumentary.de" → Almaniya)
+let dn = null; try{ dn = new Intl.DisplayNames(['az'], { type: 'region' }); }catch{}
+const countryName = cc => { if (!cc) return 'Digər'; try{ return dn ? dn.of(cc.toUpperCase()) : cc.toUpperCase(); }catch{ return cc.toUpperCase(); } };
+
+// --- M3U parser ---
+function parseM3U(text){
+  const out = []; let meta = null;
+  for (let line of text.split(/\r?\n/)){
+    line = line.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')){
+      const attr = k => (line.match(new RegExp(k + '="([^"]*)"')) || [])[1] || '';
+      const name = line.slice(line.lastIndexOf(',') + 1).trim();
+      const id = attr('tvg-id');
+      const cc = (id.match(/\.([a-z]{2})(@|$)/i) || [])[1] || '';
+      meta = { name: name || attr('tvg-name') || 'Adsız', logo: attr('tvg-logo'), group: attr('group-title') || 'Digər', id, country: countryName(cc) };
+    } else if (line.startsWith('#EXTGRP:') && meta){
+      meta.group = line.slice(8).trim();
+    } else if (!line.startsWith('#')){
+      out.push({ ...(meta || { name: line, logo: '', group: 'Digər' }), url: line });
+      meta = null;
+    }
+  }
+  return out;
+}
+
+function setStatus(t, err){ $('#status').textContent = t; $('#status').classList.toggle('err', !!err); }
+
+function loadText(text, src){
+  channels = parseM3U(text);
+  if (!channels.length) return setStatus('Pleylistdə kanal tapılmadı', true);
+  if (src) store.set('lastUrl', src);
+  // Kateqoriya pleylistində hamısı eyni qrupdadır (məs. "Documentary") — onda ölkəyə görə qruplaşdır
+  const byCountry = new Set(channels.map(c => c.group)).size <= 1;
+  channels.forEach(c => c.group = byCountry ? (c.country || 'Digər') : c.group);
+  const groups = [...new Set(channels.map(c => c.group))].sort((a, b) => a.localeCompare(b, 'az'));
+  $('#grp').innerHTML = '<option value="">Hamısı</option><option value="__fav">★ Sevimlilər</option>' +
+    groups.map(g => `<option>${esc(g)}</option>`).join('');
+  setStatus(channels.length + ' kanal yükləndi');
+  render();
+}
+
+async function loadUrl(u){
+  setStatus('Yüklənir…');
+  try{
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    loadText(await r.text(), u);
+  }catch(e){
+    setStatus('Yükləmək olmadı (' + e.message + '). Server CORS-a icazə vermir — faylı yükləyib "Fayl…" ilə açın.', true);
+  }
+}
+
+// --- list ---
+function render(){
+  const q = $('#q').value.toLowerCase(), g = $('#grp').value;
+  view = channels.filter(c =>
+    (!q || c.name.toLowerCase().includes(q)) &&
+    (!g || (g === '__fav' ? favs.has(c.url) : c.group === g)));
+  sel = Math.min(sel, Math.max(view.length - 1, 0));
+  $('#count').textContent = view.length + ' / ' + channels.length;
+  $('#list').innerHTML = view.map((c, i) => `
+    <li data-i="${i}" class="${c === current ? 'on' : ''} ${i === sel ? 'sel' : ''}">
+      ${c.logo ? `<img src="${esc(c.logo)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'">` : '<img alt="">'}
+      <div class="n">${esc(c.name)}<div class="g">${esc(c.group)}</div></div>
+      <button class="star ${favs.has(c.url) ? 'f' : ''}" data-fav="${i}" title="Sevimli">★</button>
+    </li>`).join('');
+}
+
+// --- player ---
+function play(c){
+  current = c;
+  const v = $('#v');
+  $('#title').textContent = c.name;
+  setStatus('Qoşulur…');
+  store.set('lastCh', c.url);
+  if (hls){ hls.destroy(); hls = null; }
+  const isHls = /\.m3u8(\?|$)/i.test(c.url) || !/\.(mp4|webm|mp3|aac)(\?|$)/i.test(c.url);
+  if (isHls && window.Hls && Hls.isSupported()){
+    hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+    hls.loadSource(c.url);
+    hls.attachMedia(v);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { v.play().catch(()=>{}); setStatus('Canlı'); });
+    hls.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
+      setStatus('Yayın açılmadı: kanal işləmir və ya bloklanıb', true);
+      hls.destroy(); hls = null;
+    });
+  } else {
+    v.src = c.url;   // Safari/iOS native HLS və ya adi video
+    v.play().then(() => setStatus('Canlı')).catch(() => setStatus('Yayın açılmadı', true));
+  }
+  render();
+}
+
+// --- events ---
+$('#load').onclick = () => loadUrl($('#url').value.trim());
+$('#preset').onchange = e => {
+  if (!e.target.value){ $('#url').value = ''; $('#url').focus(); return; }
+  $('#url').value = e.target.value; sel = 0; $('#q').value = ''; loadUrl(e.target.value);
+};
+$('#url').onkeydown = e => { if (e.key === 'Enter') $('#load').click(); };
+$('#fileBtn').onclick = () => $('#file').click();
+$('#file').onchange = async e => { const f = e.target.files[0]; if (f) loadText(await f.text()); };
+$('#q').oninput = () => { sel = 0; render(); };
+$('#grp').onchange = () => { sel = 0; render(); };
+$('#list').onclick = e => {
+  const fb = e.target.closest('[data-fav]');
+  if (fb){
+    const c = view[+fb.dataset.fav];
+    favs.has(c.url) ? favs.delete(c.url) : favs.add(c.url);
+    store.set('favs', [...favs]); render(); return;
+  }
+  const li = e.target.closest('li');
+  if (li){ sel = +li.dataset.i; play(view[sel]); }
+};
+// TV pultu / klaviatura: ↑ ↓ seç, Enter aç, F tam ekran, PageUp/PageDown kanal dəyiş
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const move = d => { sel = Math.max(0, Math.min(view.length - 1, sel + d)); render();
+    $('#list .sel')?.scrollIntoView({ block: 'nearest' }); };
+  if (e.key === 'ArrowDown'){ e.preventDefault(); move(1); }
+  else if (e.key === 'ArrowUp'){ e.preventDefault(); move(-1); }
+  else if (e.key === 'Enter' && view[sel]) play(view[sel]);
+  else if (e.key === 'PageDown' || e.key === 'ChannelDown'){ move(1); play(view[sel]); }
+  else if (e.key === 'PageUp' || e.key === 'ChannelUp'){ move(-1); play(view[sel]); }
+  else if (e.key.toLowerCase() === 'f') $('#v').requestFullscreen?.().catch(()=>{});
+});
+
+// başlanğıc: son pleylist və son kanal
+const last = store.get('lastUrl', null);
+if (last){
+  $('#url').value = last;
+  const opt = [...$('#preset').options].find(o => o.value === last);
+  $('#preset').value = opt ? last : '';
+}
+loadUrl($('#url').value).then(() => {
+  const lc = store.get('lastCh', null);
+  const c = channels.find(x => x.url === lc);
+  if (c) play(c);
+});
+}
+</script>
+</body>
