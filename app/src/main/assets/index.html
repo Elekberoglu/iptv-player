@@ -103,9 +103,9 @@ function parseM3U(text){
     if (!line) continue;
     if (line.startsWith('#EXTINF')){
       const attr = k => (line.match(new RegExp(k + '="([^"]*)"')) || [])[1] || '';
-      const name = line.slice(line.lastIndexOf(',') + 1).replace(/\s*\[(Geo-blocked|Not 24\/7)\]/gi, '').trim();
+      const name = line.slice(line.lastIndexOf(',') + 1).replace(/\s*\[(Geo-blocked|Not 24\/7)\]/gi, '').replace(/\s*[Ⓢ Ⓖ Ⓨ]/g, '').trim();
       const id = attr('tvg-id');
-      const cc = (id.match(/\.([a-z]{2})(@|$)/i) || [])[1] || '';
+      const cc = (id.match(/\.([a-z]{2})(@|$)/i) || [])[1] || (attr('tvg-country').length === 2 ? attr('tvg-country') : '');
       meta = { name: name || attr('tvg-name') || 'Adsız', logo: attr('tvg-logo'), group: attr('group-title') || 'Digər', id, country: countryName(cc),
                ref: attr('http-referrer'), ua: attr('http-user-agent') };
     } else if (line.startsWith('#EXTVLCOPT:') && meta){
@@ -151,12 +151,45 @@ function setChannels(list, src){
   if (src !== FAV_SRC) startCheck(curSrc, false);
 }
 
+// Bir neçə mənbədən yığılan kateqoriyalar (dublikatlar silinir)
+const FREETV = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8';
+const DOC_RE = /docu|belgesel|nature|natur|histor|storia|historia|science|bilim|tarih|discover|wild|planet|animal|earth|explor|geo|ocean|travel|viaje|seyahat|doku|документ|история|планета/i;
+const MULTI = {
+  'multi:doc': [
+    { url: 'https://iptv-org.github.io/iptv/categories/documentary.m3u' },
+    { url: 'https://iptv-org.github.io/iptv/categories/science.m3u' },
+    { url: 'https://iptv-org.github.io/iptv/categories/outdoor.m3u' },
+    { url: 'https://iptv-org.github.io/iptv/categories/travel.m3u' },
+    { url: FREETV, keep: c => DOC_RE.test(c.name) || /documentar/i.test(c.group) }
+  ]
+};
+async function fetchText(u){
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.text();
+}
+
 async function loadUrl(u){
   setStatus('Yüklənir…');
+  if (MULTI[u]){
+    const parts = await Promise.allSettled(MULTI[u].map(async s => {
+      let list = parseM3U(await fetchText(s.url));
+      if (s.keep) list = list.filter(s.keep);
+      return list;
+    }));
+    const seen = new Set(), all = [];
+    for (const p of parts) if (p.status === 'fulfilled') for (const c of p.value){
+      const key = c.url.split('?')[0];
+      if (seen.has(key) || seen.has('n:' + c.name.toLowerCase())) continue;
+      seen.add(key); seen.add('n:' + c.name.toLowerCase());
+      if (c.country && c.country !== 'Digər') c.group = c.country;   // hamısı ölkəyə görə
+      all.push(c);
+    }
+    if (!all.length) return setStatus('Yükləmək olmadı — internet bağlantısını yoxlayın', true);
+    return setChannels(all, u);
+  }
   try{
-    const r = await fetch(u);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    loadText(await r.text(), u);
+    loadText(await fetchText(u), u);
   }catch(e){
     setStatus('Yükləmək olmadı (' + e.message + '). Server CORS-a icazə vermir — faylı yükləyib "Fayl…" ilə açın.', true);
   }
@@ -237,7 +270,7 @@ const CATS = [
   ['fav', '⭐ Sevimlilərim'],
   ['c:az', '🇦🇿 Azərbaycan'], ['c:tr', '🇹🇷 Türkiyə'],
   ['Janrlar'],
-  ['documentary', '🎬 Belgesel'], ['sports', '⚽ İdman'], ['movies', '🎞️ Film'], ['series', '📺 Serial'],
+  ['multi:doc', '🎬 Belgesel'], ['sports', '⚽ İdman'], ['movies', '🎞️ Film'], ['series', '📺 Serial'],
   ['animation', '🐭 Cizgi film'], ['kids', '🧸 Uşaq'], ['science', '🔬 Elm'], ['education', '📚 Təhsil'],
   ['outdoor', '🌍 Təbiət'], ['travel', '✈️ Səyahət'], ['music', '🎵 Musiqi'], ['news', '📰 Xəbər'],
   ['comedy', '😂 Komediya'], ['cooking', '🍳 Mətbəx'], ['auto', '🚗 Avto'], ['culture', '🎭 Mədəniyyət'],
@@ -246,7 +279,7 @@ const CATS = [
   ['c:ru', '🇷🇺 Rusiya'], ['l:eng', '🇬🇧 İngiliscə']
 ].map(([k, t]) => t ? { url: k === 'fav' ? FAV_SRC : k.startsWith('c:') ? IO + 'countries/' + k.slice(2) + '.m3u'
                               : k.startsWith('l:') ? IO + 'languages/' + k.slice(2) + '.m3u'
-                              : IO + 'categories/' + k + '.m3u', t } : { sep: k });
+                              : k.startsWith('multi:') ? k : IO + 'categories/' + k + '.m3u', t } : { sep: k });
 function renderCats(){
   const cur = $('#url').value || curSrc || store.get('lastUrl', '');
   $('#cats').innerHTML = CATS.map(c => c.sep ? `<div class="sep">${esc(c.sep)}</div>`
@@ -338,7 +371,8 @@ document.addEventListener('keydown', e => {
 });
 
 // başlanğıc: son pleylist və son kanal
-const last = store.get('lastUrl', null);
+let last = store.get('lastUrl', null);
+if (last && last.endsWith('/categories/documentary.m3u')) last = 'multi:doc';
 const start = last || CATS.find(c => c.url && c.url.includes('/az.m3u')).url;
 if (last && !CATS.some(c => c.url === last)) $('#url').value = last;
 renderCats();

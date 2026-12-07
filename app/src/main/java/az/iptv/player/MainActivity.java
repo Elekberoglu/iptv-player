@@ -124,7 +124,11 @@ public class MainActivity extends Activity {
                 pool.submit(() -> {
                     String url = c.optString("url");
                     boolean ok;
-                    try { ok = probe(url, c.optString("ref"), c.optString("ua"), 0); }
+                    try {
+                        // zəif internetdə səhvən "işləmir" çıxmasın deyə ikinci cəhd
+                        ok = probe(url, c.optString("ref"), c.optString("ua"), 0)
+                          || probe(url, c.optString("ref"), c.optString("ua"), 0);
+                    }
                     catch (Throwable t) { ok = false; }
                     final String js = "onCheck(" + JSONObject.quote(url) + "," + ok + ")";
                     runOnUiThread(() -> web.evaluateJavascript(js, null));
