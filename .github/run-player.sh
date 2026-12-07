@@ -20,7 +20,7 @@ sleep 15
 adb shell dumpsys activity activities | grep -E "topResumedActivity" | head -1 >> result.txt
 echo "----- CRASH -----" >> result.txt
 adb logcat -d -b crash >> result.txt
-adb logcat -d | grep -E " E AndroidRuntime| E ExoPlayer| E Cast" | head -60 >> result.txt
+adb logcat -d | grep -iE "AndroidRuntime|FATAL|cast|mediarouter|az.iptv" | grep -v ExoPlayerImpl | head -80 >> result.txt
 cat result.txt
 python3 -c "
 import sys
