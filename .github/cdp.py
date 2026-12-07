@@ -1,0 +1,21 @@
+# WebView-ə Chrome DevTools ilə qoşulur və 600 kanallıq siyahı ilə Android.play(...) çağırır
+import json, socket, base64, os, struct, urllib.request
+tabs = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json'))
+ws = tabs[0]['webSocketDebuggerUrl'].replace('ws://', '')
+host, path = ws.split('/', 1)
+h, p = host.split(':')
+s = socket.create_connection((h, int(p)))
+key = base64.b64encode(os.urandom(16)).decode()
+s.send(f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+s.recv(4096)
+js = ("const l=[];for(let i=0;i<600;i++)l.push({url:'https://example.com/very/long/path/'+'x'.repeat(300)+i+'.m3u8',name:'Kanal '+i,ref:'',ua:''});"
+      "Android.play(JSON.stringify(l),0);'ok'")
+msg = json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": js}}).encode()
+hdr = bytearray([0x81])
+mask = os.urandom(4)
+n = len(msg)
+if n < 126: hdr.append(0x80 | n)
+elif n < 65536: hdr.append(0x80 | 126); hdr += struct.pack('>H', n)
+else: hdr.append(0x80 | 127); hdr += struct.pack('>Q', n)
+s.send(bytes(hdr) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(msg)))
+print(s.recv(4096)[:300])

@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         showLastCrash();
 
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);                       // sevimlilər üçün localStorage
