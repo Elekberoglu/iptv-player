@@ -200,6 +200,11 @@ public class PlayerActivity extends AppCompatActivity {
 
     /** Oynatmanı telefon ↔ televizor arasında keçirir, eyni kanaldan davam edir. */
     private void switchTo(Player target) {
+        try { doSwitch(target); }
+        catch (Throwable t) { showLabel("Keçid alınmadı: " + t.getMessage()); }
+    }
+
+    private void doSwitch(Player target) {
         if (target == null || target == current && view.getPlayer() == target) return;
         int index = current != null ? current.getCurrentMediaItemIndex() : 0;
         if (current != null && current != target) current.stop();
@@ -216,7 +221,7 @@ public class PlayerActivity extends AppCompatActivity {
                 }
                 castItems.add(m.buildUpon().setMimeType(mt).build());
             }
-            castPlayer.setMediaItems(castItems, index, C.TIME_UNSET);
+            castPlayer.setMediaItems(castItems, index, 0);
             castPlayer.prepare();
             castPlayer.play();
             showLabel("📺 TV-də oynayır: " + names.get(index));

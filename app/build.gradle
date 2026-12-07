@@ -10,8 +10,8 @@ android {
         applicationId 'az.iptv.player'
         minSdk 21
         targetSdk 35
-        versionCode 7
-        versionName '1.6'
+        versionCode 8
+        versionName '1.7'
     }
 
     buildTypes {
@@ -20,6 +20,10 @@ android {
             // Şəxsi istifadə üçün debug açarı ilə imzalanır — telefona birbaşa quraşdırmaq olur
             signingConfig signingConfigs.debug
         }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     lint {

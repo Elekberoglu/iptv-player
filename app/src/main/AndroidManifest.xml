@@ -6,6 +6,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <application
+        android:name=".App"
         android:label="IPTV Pleyer"
         android:icon="@drawable/ic_launcher"
         android:banner="@drawable/ic_launcher"
